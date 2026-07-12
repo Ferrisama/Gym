@@ -40,6 +40,14 @@ export async function handleParseRequest(req: Request, deps: HandlerDeps): Promi
     return jsonError("logType, rawText, and date are required", 400);
   }
 
+  if (body.logType !== "workout" && body.logType !== "meal") {
+    return jsonError("logType must be 'workout' or 'meal'", 400);
+  }
+
+  if (!deps.anthropicApiKey) {
+    return jsonError("Server misconfiguration: missing Anthropic API key", 500);
+  }
+
   const userClient = deps.createUserClient(authHeader);
   const { userId } = await userClient.getUser();
   if (!userId) {
@@ -47,10 +55,6 @@ export async function handleParseRequest(req: Request, deps: HandlerDeps): Promi
   }
 
   const profile = await userClient.getProfile(userId);
-
-  if (!deps.anthropicApiKey) {
-    return jsonError("Server misconfiguration: missing Anthropic API key", 500);
-  }
 
   try {
     const result = await deps.callClaude(body.logType, body.rawText, profile, deps.anthropicApiKey);

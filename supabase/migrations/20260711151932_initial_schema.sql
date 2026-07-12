@@ -47,6 +47,7 @@ create table public.sets (
   weight_kg numeric,
   reps int,
   rpe numeric,
+  confidence text not null default 'confident',
   created_at timestamptz not null default now()
 );
 

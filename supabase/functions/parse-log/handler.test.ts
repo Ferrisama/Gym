@@ -54,6 +54,30 @@ Deno.test("returns 200 with parsed result on success", async () => {
   assertEquals(json.logType, "workout");
 });
 
+Deno.test("returns 400 when logType is invalid", async () => {
+  const res = await handleParseRequest(
+    new Request("http://x", {
+      method: "POST",
+      headers: { Authorization: "Bearer t", "content-type": "application/json" },
+      body: JSON.stringify({ logType: "invalid", rawText: "bench 4x8 70kg", date: "2026-07-11" }),
+    }),
+    makeDeps(),
+  );
+  assertEquals(res.status, 400);
+});
+
+Deno.test("returns 500 when Anthropic API key is not configured", async () => {
+  const res = await handleParseRequest(
+    new Request("http://x", {
+      method: "POST",
+      headers: { Authorization: "Bearer t", "content-type": "application/json" },
+      body: JSON.stringify({ logType: "workout", rawText: "bench 4x8 70kg", date: "2026-07-11" }),
+    }),
+    makeDeps({ anthropicApiKey: undefined }),
+  );
+  assertEquals(res.status, 500);
+});
+
 Deno.test("returns 502 when Claude call fails", async () => {
   const res = await handleParseRequest(
     new Request("http://x", {
