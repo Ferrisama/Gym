@@ -45,9 +45,11 @@ physical device, before building anything else on top of it.
     handled by `supabase-kt`).
   - If none exists (first run), sign in using credentials baked into a gitignored local
     config file (`local.properties` or similar) at build time, surfaced via `BuildConfig`.
-    The raw credentials are used once to obtain a session, then the session is persisted
-    by `supabase-kt`'s encrypted storage — plaintext credentials are not kept around after
-    that first sign-in.
+    The raw credentials are used once to obtain a session, then the session is persisted by
+    `supabase-kt`'s default Android session storage (app-private `SharedPreferences`, not
+    encrypted — the OS sandbox already keeps other apps from reading it on a non-shared,
+    non-rooted personal device, so added encryption isn't warranted here). Plaintext
+    credentials from `BuildConfig` are not kept around after that first sign-in.
 - The account itself (email/password, profile row) already exists in the live Supabase
   project from earlier backend verification work — this slice does not create it.
 
