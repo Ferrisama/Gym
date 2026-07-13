@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- Package/applicationId: `com.asmitghosh.gym`. `minSdk = 26`, `compileSdk = targetSdk = 36`.
+- Package/applicationId: `com.asmitghosh.gym`. `minSdk = 26`, `compileSdk = targetSdk = 37` (Android 17 / API 37, stable since 2026-06-16 — `androidx.core:core-ktx:1.19.0` requires compiling against API 37+, discovered when Task 1's build failed against API 36).
 - No login screen. On launch, the app silently signs in using credentials read from a gitignored `android/local.properties` file (surfaced via `BuildConfig`) only if no session is already persisted.
 - Session storage uses `supabase-kt`'s default Android session persistence (app-private `SharedPreferences`, unencrypted) — this is deliberate, not a gap: the OS app sandbox is the trust boundary on this personal, non-shared device, and `EncryptedSharedPreferences` is deprecated as of 2026 with no drop-in encrypted replacement in `supabase-kt`.
 - The result-review screen is view-only. Fields with `confidence: "uncertain"` are visually flagged. **Discard** returns to the log entry screen with the raw text preserved. **Confirm** shows a success indicator and does **not** write to the database — persistence is a separate, later slice.
@@ -67,11 +67,14 @@ Create `android/build.gradle.kts`:
 ```kotlin
 plugins {
     id("com.android.application") version "9.2.0" apply false
-    id("org.jetbrains.kotlin.android") version "2.3.21" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.3.21" apply false
     id("org.jetbrains.kotlin.plugin.serialization") version "2.3.21" apply false
 }
 ```
+
+Note: AGP 9.x has built-in Kotlin support, so `org.jetbrains.kotlin.android` is no longer applied —
+only `org.jetbrains.kotlin.plugin.compose` and `org.jetbrains.kotlin.plugin.serialization` remain as
+separate plugins, both version-pinned to match the Kotlin version AGP 9.2.0 bundles (2.3.21).
 
 Create `android/gradle.properties`:
 
@@ -90,18 +93,17 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.asmitghosh.gym"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.asmitghosh.gym"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "1.0"
     }
@@ -249,6 +251,21 @@ rm -rf /tmp/gradle-9.4.1 /tmp/gradle-9.4.1-bin.zip
 
 Expected: `android/gradlew`, `android/gradlew.bat`, `android/gradle/wrapper/gradle-wrapper.jar`, and `android/gradle/wrapper/gradle-wrapper.properties` now exist.
 
+- [ ] **Step 5b: Ensure the API 37 platform is installed**
+
+`androidx.core:core-ktx:1.19.0` (Task 1's own dependency) requires compiling against API 37+. Check
+whether it's already installed, and install it if not:
+
+```bash
+~/Library/Android/sdk/cmdline-tools/latest/bin/sdkmanager --list_installed | grep "platforms;android-37"
+```
+
+If nothing prints, install it:
+
+```bash
+yes | ~/Library/Android/sdk/cmdline-tools/latest/bin/sdkmanager "platforms;android-37.1"
+```
+
 - [ ] **Step 6: Build**
 
 Run:
@@ -389,7 +406,6 @@ In `android/app/build.gradle.kts`, add `id("org.jetbrains.kotlin.plugin.serializ
 ```kotlin
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }

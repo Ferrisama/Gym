@@ -1,1 +1,10 @@
 supabase/functions/.env
+
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+android/local.properties
+android/.cxx/
+android/*.iml
+android/app/*.iml
