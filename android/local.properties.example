@@ -1,0 +1,7 @@
+# Copy to android/local.properties (gitignored) and fill in real values.
+# sdk.dir is normally added automatically by Android Studio; leave it if present.
+
+SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_ANON_KEY=your-anon-key
+SUPABASE_EMAIL=your-account-email
+SUPABASE_PASSWORD=your-account-password

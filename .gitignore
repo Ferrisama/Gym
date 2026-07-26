@@ -8,3 +8,6 @@ android/local.properties
 android/.cxx/
 android/*.iml
 android/app/*.iml
+
+.vscode/
+.DS_Store
