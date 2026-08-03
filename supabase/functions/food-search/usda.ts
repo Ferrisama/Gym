@@ -2,7 +2,9 @@ import type { FoodOption } from "./types.ts";
 
 interface FdcFoodNutrient {
   nutrientId?: number;
+  nutrientNumber?: string;
   nutrientName?: string;
+  unitName?: string;
   value?: number;
 }
 
@@ -43,7 +45,7 @@ export async function searchUsdaFoods(
 
 function toFoodOption(food: FdcFood): FoodOption | null {
   const nutrients = food.foodNutrients ?? [];
-  const calories = nutrient(nutrients, 1008, "Energy");
+  const calories = nutrient(nutrients, 1008, "208", "Energy", "KCAL");
   if (calories == null) return null;
 
   return {
@@ -52,17 +54,28 @@ function toFoodOption(food: FdcFood): FoodOption | null {
     defaultUnit: "100 g",
     servingDescription: "100 g",
     caloriesKcal: calories,
-    proteinG: nutrient(nutrients, 1003, "Protein") ?? 0,
-    carbsG: nutrient(nutrients, 1005, "Carbohydrate") ?? 0,
-    fatG: nutrient(nutrients, 1004, "Total lipid") ?? 0,
+    proteinG: nutrient(nutrients, 1003, "203", "Protein", "G") ?? 0,
+    carbsG: nutrient(nutrients, 1005, "205", "Carbohydrate", "G") ?? 0,
+    fatG: nutrient(nutrients, 1004, "204", "Total lipid", "G") ?? 0,
     source: "usda_fdc",
     sourceId: String(food.fdcId),
   };
 }
 
-function nutrient(nutrients: FdcFoodNutrient[], id: number, name: string): number | null {
+function nutrient(
+  nutrients: FdcFoodNutrient[],
+  id: number,
+  number: string,
+  name: string,
+  unitName: string,
+): number | null {
+  const targetUnit = unitName.toLowerCase();
   const match = nutrients.find((item) =>
-    item.nutrientId === id || item.nutrientName?.toLowerCase().includes(name.toLowerCase())
+    (item.nutrientId === id || item.nutrientNumber === number) &&
+    item.unitName?.toLowerCase() === targetUnit
+  ) ?? nutrients.find((item) =>
+    item.nutrientName?.toLowerCase().includes(name.toLowerCase()) &&
+    item.unitName?.toLowerCase() === targetUnit
   );
   return typeof match?.value === "number" ? match.value : null;
 }

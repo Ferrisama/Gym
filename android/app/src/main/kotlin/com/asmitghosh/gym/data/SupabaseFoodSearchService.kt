@@ -22,7 +22,7 @@ fun createSupabaseFoodSearchService(client: SupabaseClient): FoodSearchService {
         try {
             val response = client.functions.invoke(
                 function = "food-search",
-                body = foodSearchJson.encodeToString(FoodSearchRequest(query, limit)),
+                body = FoodSearchRequest(query, limit),
                 headers = Headers.build {
                     append(HttpHeaders.ContentType, "application/json")
                 },

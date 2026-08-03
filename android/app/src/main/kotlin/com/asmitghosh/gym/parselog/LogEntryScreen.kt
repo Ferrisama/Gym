@@ -134,6 +134,7 @@ fun LogEntryScreen(
                     selectedItems = state.quickMealItems,
                     foods = state.foodSearchResults,
                     isSearching = state.isFoodSearchLoading,
+                    searchMessage = state.foodSearchMessage,
                     onSearch = viewModel::searchFoodOptions,
                     onAddFood = viewModel::addQuickFood,
                     onRemoveFood = viewModel::removeQuickFood,
@@ -227,6 +228,7 @@ private fun QuickMealBuilder(
     selectedItems: List<ParsedMealItem>,
     foods: List<FoodOption>,
     isSearching: Boolean,
+    searchMessage: String?,
     onSearch: (String) -> Unit,
     onAddFood: (FoodOption, Double) -> Unit,
     onRemoveFood: (Int) -> Unit,
@@ -322,6 +324,13 @@ private fun QuickMealBuilder(
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Text("Searching USDA and Indian food data", style = MaterialTheme.typography.bodySmall)
                 }
+            }
+            searchMessage?.let {
+                Text(
+                    "Food database unavailable; showing offline foods",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         }
     }

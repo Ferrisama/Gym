@@ -172,11 +172,21 @@ class LogEntryViewModel(
         val service = foodSearchService
         if (service == null || query.isBlank()) {
             _uiState.update {
-                it.copy(foodSearchResults = localFallback, isFoodSearchLoading = false)
+                it.copy(
+                    foodSearchResults = localFallback,
+                    isFoodSearchLoading = false,
+                    foodSearchMessage = null,
+                )
             }
             return
         }
-        _uiState.update { it.copy(foodSearchResults = localFallback, isFoodSearchLoading = true) }
+        _uiState.update {
+            it.copy(
+                foodSearchResults = localFallback,
+                isFoodSearchLoading = true,
+                foodSearchMessage = null,
+            )
+        }
         foodSearchJob = viewModelScope.launch {
             try {
                 val remote = service.search(query, 12)
@@ -184,11 +194,16 @@ class LogEntryViewModel(
                     it.copy(
                         foodSearchResults = remote.ifEmpty { localFallback },
                         isFoodSearchLoading = false,
+                        foodSearchMessage = null,
                     )
                 }
-            } catch (_: Exception) {
+            } catch (exception: Exception) {
                 _uiState.update {
-                    it.copy(foodSearchResults = localFallback, isFoodSearchLoading = false)
+                    it.copy(
+                        foodSearchResults = localFallback,
+                        isFoodSearchLoading = false,
+                        foodSearchMessage = exception.message ?: "Using offline foods",
+                    )
                 }
             }
         }

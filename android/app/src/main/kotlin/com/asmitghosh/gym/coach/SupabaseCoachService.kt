@@ -18,7 +18,7 @@ fun createSupabaseCoachService(client: SupabaseClient): CoachService {
         try {
             val response = client.functions.invoke(
                 function = "coach-summary",
-                body = coachJson.encodeToString(CoachRequest.serializer(), request),
+                body = request,
                 headers = Headers.build {
                     append(HttpHeaders.ContentType, "application/json")
                 },

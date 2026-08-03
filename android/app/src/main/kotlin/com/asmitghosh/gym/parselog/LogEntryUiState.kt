@@ -15,6 +15,7 @@ data class LogEntryUiState(
     val quickMealItems: List<ParsedMealItem> = emptyList(),
     val foodSearchResults: List<FoodOption> = FoodCatalog.search(""),
     val isFoodSearchLoading: Boolean = false,
+    val foodSearchMessage: String? = null,
     val confirmed: Boolean = false,
     val editingId: String? = null,
     val startTime: String = "",
