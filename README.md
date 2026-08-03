@@ -73,16 +73,14 @@ Fill in the Android SDK location and Supabase values:
 sdk.dir=/path/to/Android/sdk
 SUPABASE_URL=https://your-project-ref.supabase.co
 SUPABASE_ANON_KEY=your-anon-key
-SUPABASE_EMAIL=your-account-email
-SUPABASE_PASSWORD=your-account-password
 ```
 
 `android/local.properties` and `supabase/functions/.env` are intentionally ignored and
 must never be committed.
 
-The current silent-login flow embeds the configured account credentials in the debug
-APK. This is acceptable only for a personal sideloaded build. Replace it with an
-interactive authentication flow before distributing the application.
+The Android app uses interactive Supabase email/password sign-in. Keep account
+passwords out of `local.properties`; only the project URL and anon key belong in the
+APK.
 
 ## Database Setup
 

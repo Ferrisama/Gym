@@ -62,6 +62,11 @@ class BootstrapViewModelTest {
         val viewModel = createViewModel(gateway)
         dispatcher.scheduler.advanceUntilIdle()
 
+        assertEquals(BootstrapUiState.SignedOut, viewModel.uiState.value)
+
+        viewModel.signIn("user@example.com", "password")
+        dispatcher.scheduler.advanceUntilIdle()
+
         assertEquals(
             BootstrapUiState.Error("invalid credentials"),
             viewModel.uiState.value,
@@ -73,9 +78,11 @@ class BootstrapViewModelTest {
         val gateway = MutableAuthGateway(IllegalStateException("network unavailable"))
         val viewModel = createViewModel(gateway)
         dispatcher.scheduler.advanceUntilIdle()
+        viewModel.signIn("user@example.com", "password")
+        dispatcher.scheduler.advanceUntilIdle()
         gateway.signInFailure = null
 
-        viewModel.retry()
+        viewModel.signIn("user@example.com", "password")
         assertEquals(BootstrapUiState.Loading, viewModel.uiState.value)
         dispatcher.scheduler.advanceUntilIdle()
 
@@ -87,7 +94,6 @@ class BootstrapViewModelTest {
         return BootstrapViewModel(
             SessionBootstrapper(
                 authGateway = gateway,
-                credentials = AccountCredentials("user@example.com", "password"),
             ),
         )
     }

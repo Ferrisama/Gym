@@ -1,0 +1,72 @@
+{
+  "ethnicities": [
+    "South Asian",
+    "East Asian",
+    "Southeast Asian",
+    "Black / African ancestry",
+    "Hispanic / Latino",
+    "Middle Eastern / North African",
+    "White / European ancestry",
+    "Indigenous / First Nations",
+    "Mixed / multi-ethnic",
+    "Prefer not to say"
+  ],
+  "phenotypes": [
+    "Lean",
+    "Athletic",
+    "Average",
+    "Higher body fat",
+    "Muscular",
+    "Endurance-focused",
+    "Prefer not to say"
+  ],
+  "dietaryPatterns": [
+    "Omnivore",
+    "Vegetarian",
+    "Eggetarian",
+    "Vegan",
+    "Pescatarian",
+    "High-protein",
+    "Low-carb",
+    "No fixed pattern"
+  ],
+  "bodyFatEquations": ["Male", "Female"],
+  "fieldInfo": {
+    "ethnicity": "Used only as personal context and to surface common family-history checklist items. It should not be treated as a diagnosis or fixed risk score.",
+    "phenotype": "A broad self-description of body type or training context. This helps make profile notes easier to read; it does not change calculations.",
+    "dietaryPattern": "Used for nutrition context and future food suggestions. You can still log any meal regardless of this setting.",
+    "bodyFatEquation": "Used for the circumference-based body-fat estimate. Pick the equation that best matches the body-fat formula you want applied.",
+    "weightKg": "Used for BMI and body-composition tracking.",
+    "heightCm": "Used for BMI and circumference-based body-fat estimate.",
+    "waistCm": "Measure around the waist at a consistent point. Required for body-fat estimate.",
+    "neckCm": "Measure around the neck. Required for body-fat estimate.",
+    "hipCm": "Required for the female body-fat equation; optional otherwise.",
+    "bmi": "BMI is weight divided by height squared. It is a rough population metric and can be misleading for muscular people.",
+    "bodyFatPercent": "Estimated using a circumference formula from height, waist, neck, and hip when required. Treat it as a trend estimate, not a clinical measurement.",
+    "familyHistory": "Select conditions that have appeared in close family members. The options are common screening prompts, not a prediction.",
+    "activeGoal": "Short description of the goal this app should optimize around, such as fat loss, strength, hypertrophy, endurance, or general health."
+  },
+  "familyHistoryBase": [
+    "Type 2 diabetes",
+    "High blood pressure",
+    "Heart disease",
+    "High cholesterol",
+    "Stroke",
+    "Obesity",
+    "Thyroid disease",
+    "Asthma",
+    "Cancer",
+    "Kidney disease",
+    "Mental health condition"
+  ],
+  "familyHistoryByEthnicity": {
+    "South Asian": ["Coronary artery disease", "Fatty liver disease"],
+    "East Asian": ["Stroke", "Liver disease"],
+    "Southeast Asian": ["Stroke", "Liver disease"],
+    "Black / African ancestry": ["Sickle cell disease or trait", "Kidney disease"],
+    "Hispanic / Latino": ["Fatty liver disease", "Gestational diabetes"],
+    "Middle Eastern / North African": ["Familial high cholesterol", "Vitamin D deficiency"],
+    "White / European ancestry": ["Celiac disease", "Osteoporosis"],
+    "Indigenous / First Nations": ["Type 2 diabetes", "Kidney disease"]
+  }
+}

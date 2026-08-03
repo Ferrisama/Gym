@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -16,6 +17,7 @@ import kotlinx.serialization.json.jsonPrimitive
 data class GymSnapshot(
     val profile: UserProfile? = null,
     val programs: List<WorkoutProgram> = emptyList(),
+    val routines: List<WorkoutRoutine> = emptyList(),
     val biomarkers: List<BiomarkerRecord> = emptyList(),
     val workouts: List<SavedWorkout> = emptyList(),
     val meals: List<SavedMeal> = emptyList(),
@@ -23,10 +25,13 @@ data class GymSnapshot(
     val gymEquipment: List<String> = emptyList(),
 ) {
     fun timeline(): List<TimelineEntry> {
+        val activitiesByWorkout = activitySessions.mapNotNull { activity ->
+            activity.linkedWorkoutId?.let { it to activity }
+        }.toMap()
         return (
-            workouts.map(TimelineEntry::Workout) +
+            workouts.map { TimelineEntry.Workout(it, activitiesByWorkout[it.id]) } +
                 meals.map(TimelineEntry::Meal) +
-                activitySessions.map(TimelineEntry::HealthActivity)
+                activitySessions.filter { it.linkedWorkoutId == null }.map(TimelineEntry::HealthActivity)
             )
             .sortedWith(compareByDescending<TimelineEntry> { it.date }.thenByDescending { it.createdAt })
     }
@@ -52,6 +57,37 @@ data class WorkoutProgram(
 )
 
 @Serializable
+data class WorkoutRoutine(
+    val id: String,
+    val programId: String? = null,
+    val name: String,
+    val notes: String? = null,
+    val isActive: Boolean,
+    val createdAt: String,
+    val exercises: List<RoutineExercise>,
+)
+
+@Serializable
+data class RoutineExercise(
+    val id: String,
+    val exerciseKey: String? = null,
+    val exerciseName: String,
+    val notes: String? = null,
+    val setTargets: List<RoutineSetTarget>,
+)
+
+@Serializable
+data class RoutineSetTarget(
+    val id: String,
+    val setType: String = "working",
+    val targetWeightKg: Double? = null,
+    val repsMin: Int? = null,
+    val repsMax: Int? = null,
+    val rpe: Double? = null,
+    val restSeconds: Int? = null,
+)
+
+@Serializable
 data class BiomarkerRecord(
     val id: String,
     val recordedOn: String,
@@ -66,6 +102,7 @@ data class SavedSet(
     val reps: Int? = null,
     val rpe: Double? = null,
     val confidence: Confidence,
+    val exerciseKey: String? = null,
 ) {
     fun toParsed() = ParsedSet(exerciseName, weightKg, reps, rpe, confidence)
 }
@@ -78,6 +115,10 @@ data class SavedWorkout(
     val notes: String? = null,
     val createdAt: String,
     val sets: List<SavedSet>,
+    val startedAt: String? = null,
+    val endedAt: String? = null,
+    val activitySessionId: String? = null,
+    val routineTemplateId: String? = null,
 ) {
     fun toParseResult() = ParseResult.Workout(sets.map(SavedSet::toParsed), notes)
 }
@@ -129,7 +170,7 @@ data class SavedHealthActivity(
                 add("${it.toInt()} min")
             }
             value["distanceKm"]?.jsonPrimitive?.doubleOrNull?.takeIf { it > 0.0 }?.let {
-                add(String.format("%.1f km", it))
+                add(String.format(Locale.US, "%.1f km", it))
             }
             value["totalCaloriesKcal"]?.jsonPrimitive?.doubleOrNull?.takeIf { it > 0.0 }?.let {
                 add("${it.toInt()} kcal")
@@ -158,11 +199,12 @@ data class SavedActivitySession(
     val primarySource: String? = null,
     val sourcePackages: List<String> = emptyList(),
     val sourceKind: String,
+    val linkedWorkoutId: String? = null,
     val createdAt: String,
 ) {
     fun detail(): String = buildList {
         if (durationMinutes > 0) add("$durationMinutes min")
-        distanceKm?.takeIf { it > 0.0 }?.let { add(String.format("%.1f km", it)) }
+        distanceKm?.takeIf { it > 0.0 }?.let { add(String.format(Locale.US, "%.1f km", it)) }
         caloriesKcal?.takeIf { it > 0.0 }?.let { add("${it.toInt()} kcal") }
         averageHeartRateBpm?.takeIf { it > 0 }?.let { add("$it bpm avg") }
     }.ifEmpty { listOf("Recorded activity") }.joinToString(" | ")
@@ -178,15 +220,21 @@ sealed interface TimelineEntry {
     val title: String
     val detail: String
 
-    data class Workout(val value: SavedWorkout) : TimelineEntry {
+    data class Workout(
+        val value: SavedWorkout,
+        val activity: SavedActivitySession? = null,
+    ) : TimelineEntry {
         override val id = value.id
         override val date = value.performedOn
-        override val createdAt = value.createdAt
+        override val createdAt = value.startedAt ?: value.createdAt
         override val logType = LogType.WORKOUT
         override val rawText = value.rawText.orEmpty()
         override val parseResult = value.toParseResult()
         override val title = parseResult.sets.firstOrNull()?.exerciseName ?: "Workout"
-        override val detail = "${parseResult.sets.size} sets"
+        override val detail = buildList {
+            add("${parseResult.sets.size} sets")
+            activity?.let { add(it.detail()) }
+        }.joinToString(" | ")
     }
 
     data class Meal(val value: SavedMeal) : TimelineEntry {

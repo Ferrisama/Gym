@@ -35,7 +35,6 @@ class SessionBootstrapperTest {
         val gateway = FakeAuthGateway(sessionExists = true)
         val bootstrapper = SessionBootstrapper(
             authGateway = gateway,
-            credentials = AccountCredentials("user@example.com", "password"),
         )
 
         val result = bootstrapper.ensureSession()
@@ -46,14 +45,24 @@ class SessionBootstrapperTest {
     }
 
     @Test
-    fun `signs in with configured credentials when no session exists`() = runTest {
+    fun `requests sign-in when no session exists`() = runTest {
         val gateway = FakeAuthGateway(sessionExists = false)
         val bootstrapper = SessionBootstrapper(
             authGateway = gateway,
-            credentials = AccountCredentials("user@example.com", "password"),
         )
 
         val result = bootstrapper.ensureSession()
+
+        assertEquals(BootstrapResult.NeedsSignIn, result)
+        assertNull(gateway.signInCalledWith)
+    }
+
+    @Test
+    fun `signs in with user supplied credentials`() = runTest {
+        val gateway = FakeAuthGateway(sessionExists = false)
+        val bootstrapper = SessionBootstrapper(authGateway = gateway)
+
+        val result = bootstrapper.signIn(" user@example.com ", "password")
 
         assertEquals(BootstrapResult.Ready, result)
         assertEquals("user@example.com" to "password", gateway.signInCalledWith)
@@ -67,10 +76,9 @@ class SessionBootstrapperTest {
         )
         val bootstrapper = SessionBootstrapper(
             authGateway = gateway,
-            credentials = AccountCredentials("user@example.com", "password"),
         )
 
-        val result = bootstrapper.ensureSession()
+        val result = bootstrapper.signIn("user@example.com", "password")
 
         assertEquals(BootstrapResult.Failed("invalid credentials"), result)
     }
@@ -83,10 +91,9 @@ class SessionBootstrapperTest {
         )
         val bootstrapper = SessionBootstrapper(
             authGateway = gateway,
-            credentials = AccountCredentials("user@example.com", "password"),
         )
 
-        val result = bootstrapper.ensureSession()
+        val result = bootstrapper.signIn("user@example.com", "password")
 
         assertEquals(BootstrapResult.Failed("Sign-in failed"), result)
     }

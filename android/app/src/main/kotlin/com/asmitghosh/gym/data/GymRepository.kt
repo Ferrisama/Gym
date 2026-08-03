@@ -39,6 +39,29 @@ data class ProgramInput(
     val isActive: Boolean,
 )
 
+data class WorkoutRoutineInput(
+    val name: String,
+    val notes: String,
+    val programId: String?,
+    val exercises: List<RoutineExerciseInput>,
+)
+
+data class RoutineExerciseInput(
+    val exerciseKey: String?,
+    val exerciseName: String,
+    val notes: String,
+    val setTargets: List<RoutineSetTargetInput>,
+)
+
+data class RoutineSetTargetInput(
+    val setType: String = "working",
+    val targetWeightKg: Double?,
+    val repsMin: Int?,
+    val repsMax: Int?,
+    val rpe: Double?,
+    val restSeconds: Int?,
+)
+
 data class BiomarkerInput(
     val recordedOn: String,
     val markers: JsonObject,
@@ -53,16 +76,29 @@ data class UpdateLogInput(
     val result: ParseResult,
 )
 
+data class EnrichedWorkoutInput(
+    val date: String,
+    val rawText: String,
+    val result: ParseResult.Workout,
+    val startedAt: String,
+    val endedAt: String,
+    val activitySessionId: String?,
+    val routineTemplateId: String? = null,
+)
+
 interface GymRepository {
     suspend fun loadSnapshot(): GymResult<GymSnapshot>
     suspend fun deleteLog(id: String, logType: LogType): GymResult<Unit>
     suspend fun updateLog(input: UpdateLogInput): GymResult<Unit>
     suspend fun saveProfile(input: ProfileInput): GymResult<Unit>
     suspend fun saveProgram(input: ProgramInput): GymResult<Unit>
+    suspend fun saveRoutine(input: WorkoutRoutineInput): GymResult<String>
     suspend fun saveBiomarker(input: BiomarkerInput): GymResult<Unit>
     suspend fun setActiveProgram(id: String): GymResult<Unit>
     suspend fun importHealthActivities(activities: List<HealthSessionImport>): GymResult<Int>
     suspend fun saveGymEquipment(equipmentKeys: Set<String>): GymResult<Unit>
+    suspend fun saveEnrichedWorkout(input: EnrichedWorkoutInput): GymResult<String>
+    suspend fun unlinkWorkoutActivity(workoutId: String): GymResult<Unit>
 }
 
 class RpcGymRepository(
@@ -72,6 +108,12 @@ class RpcGymRepository(
         val snapshot: GymSnapshot = gymJson.decodeFromString(
             invokeRpc("get_gym_snapshot", buildJsonObject { }),
         )
+        val workouts: List<SavedWorkout> = gymJson.decodeFromString(
+            invokeRpc("get_workouts_v2", buildJsonObject { }),
+        )
+        val routines: List<WorkoutRoutine> = gymJson.decodeFromString(
+            invokeRpc("get_workout_routines", buildJsonObject { }),
+        )
         val sessions: List<SavedActivitySession> = gymJson.decodeFromString(
             invokeRpc("get_activity_sessions", buildJsonObject {
                 put("p_since", LocalDate.now().minusDays(90).toString())
@@ -80,7 +122,12 @@ class RpcGymRepository(
         val equipment: List<String> = gymJson.decodeFromString(
             invokeRpc("get_gym_equipment", buildJsonObject { }),
         )
-        snapshot.copy(activitySessions = sessions, gymEquipment = equipment)
+        snapshot.copy(
+            workouts = workouts,
+            routines = routines,
+            activitySessions = sessions,
+            gymEquipment = equipment,
+        )
     }
 
     override suspend fun deleteLog(id: String, logType: LogType): GymResult<Unit> = call {
@@ -122,6 +169,17 @@ class RpcGymRepository(
             put("p_is_active", input.isActive)
         })
         Unit
+    }
+
+    override suspend fun saveRoutine(input: WorkoutRoutineInput): GymResult<String> = call {
+        gymJson.decodeFromString(
+            invokeRpc("save_workout_routine", buildJsonObject {
+                put("p_name", input.name)
+                put("p_notes", input.notes)
+                put("p_program_id", input.programId?.let(::JsonPrimitive) ?: JsonNull)
+                put("p_exercises", input.exercises.toRoutineJsonArray())
+            }),
+        )
     }
 
     override suspend fun saveBiomarker(input: BiomarkerInput): GymResult<Unit> = call {
@@ -184,6 +242,31 @@ class RpcGymRepository(
         Unit
     }
 
+    override suspend fun saveEnrichedWorkout(input: EnrichedWorkoutInput): GymResult<String> = call {
+        gymJson.decodeFromString(
+            invokeRpc("save_enriched_workout", buildJsonObject {
+                put("p_date", input.date)
+                put("p_raw_text", input.rawText)
+                put("p_result", input.result.toJsonObject())
+                put("p_started_at", input.startedAt)
+                put("p_ended_at", input.endedAt)
+                put(
+                    "p_activity_session_id",
+                    input.activitySessionId?.let(::JsonPrimitive) ?: JsonNull,
+                )
+                put(
+                    "p_routine_template_id",
+                    input.routineTemplateId?.let(::JsonPrimitive) ?: JsonNull,
+                )
+            }),
+        )
+    }
+
+    override suspend fun unlinkWorkoutActivity(workoutId: String): GymResult<Unit> = call {
+        invokeRpc("unlink_workout_activity", buildJsonObject { put("p_workout_id", workoutId) })
+        Unit
+    }
+
     private suspend fun <T> call(block: suspend () -> T): GymResult<T> {
         return try {
             GymResult.Success(block())
@@ -198,6 +281,24 @@ class RpcGymRepository(
         }
     }
 }
+
+private fun List<RoutineExerciseInput>.toRoutineJsonArray(): JsonArray = JsonArray(map { exercise ->
+    buildJsonObject {
+        exercise.exerciseKey?.let { put("exerciseKey", it) }
+        put("exerciseName", exercise.exerciseName)
+        put("notes", exercise.notes)
+        put("setTargets", JsonArray(exercise.setTargets.map { target ->
+            buildJsonObject {
+                put("setType", target.setType)
+                target.targetWeightKg?.let { put("targetWeightKg", it) }
+                target.repsMin?.let { put("repsMin", it) }
+                target.repsMax?.let { put("repsMax", it) }
+                target.rpe?.let { put("rpe", it) }
+                target.restSeconds?.let { put("restSeconds", it) }
+            }
+        }))
+    }
+})
 
 private fun List<ReconciledActivitySession>.toJsonArray(): JsonArray = JsonArray(map { session ->
     buildJsonObject {

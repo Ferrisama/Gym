@@ -3,14 +3,27 @@ package com.asmitghosh.gym.parselog
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.asmitghosh.gym.data.GymResult
+import com.asmitghosh.gym.data.EnrichedWorkoutInput
+import com.asmitghosh.gym.data.FoodCatalog
+import com.asmitghosh.gym.data.FoodOption
+import com.asmitghosh.gym.data.FoodSearchService
+import com.asmitghosh.gym.data.SavedActivitySession
+import com.asmitghosh.gym.data.SavedWorkout
 import com.asmitghosh.gym.data.TimelineEntry
 import com.asmitghosh.gym.data.UpdateLogInput
+import com.asmitghosh.gym.data.WorkoutRoutine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
 class LogEntryViewModel(
     private val parseLogService: ParseLogService,
@@ -18,6 +31,10 @@ class LogEntryViewModel(
     private val updateLog: suspend (UpdateLogInput) -> GymResult<Unit> = {
         GymResult.Failure("Editing is unavailable")
     },
+    private val saveEnrichedWorkout: suspend (EnrichedWorkoutInput) -> GymResult<String> = {
+        GymResult.Failure("Workout timing is unavailable")
+    },
+    private val foodSearchService: FoodSearchService? = null,
     private val initialDate: String,
 ) : ViewModel() {
 
@@ -26,11 +43,17 @@ class LogEntryViewModel(
 
     private var parseJob: Job? = null
     private var saveJob: Job? = null
+    private var foodSearchJob: Job? = null
 
     fun onLogTypeChange(logType: LogType) {
         if (_uiState.value.isLoading || _uiState.value.isSaving) return
         _uiState.update {
-            it.copy(logType = logType, errorMessage = null, confirmed = false)
+            it.copy(
+                logType = logType,
+                quickMealItems = if (logType == LogType.MEAL) it.quickMealItems else emptyList(),
+                errorMessage = null,
+                confirmed = false,
+            )
         }
     }
 
@@ -79,7 +102,15 @@ class LogEntryViewModel(
 
     fun onDiscardResult() {
         if (_uiState.value.isSaving) return
-        _uiState.update { it.copy(parseResult = null, editingId = null, saveErrorMessage = null) }
+        _uiState.update {
+            it.copy(
+                parseResult = null,
+                quickMealItems = emptyList(),
+                editingId = null,
+                saveErrorMessage = null,
+                pendingRoutineTemplateId = null,
+            )
+        }
     }
 
     fun onManualEntry() {
@@ -98,9 +129,86 @@ class LogEntryViewModel(
         _uiState.update { it.copy(parseResult = result, errorMessage = null, confirmed = false) }
     }
 
+    fun reviewQuickMeal() {
+        val state = _uiState.value
+        if (state.isLoading || state.isSaving) return
+        if (state.quickMealItems.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Add at least one food") }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                logType = LogType.MEAL,
+                rawText = "Quick meal",
+                parseResult = ParseResult.Meal(
+                    mealType = "meal",
+                    items = state.quickMealItems,
+                ),
+                errorMessage = null,
+                confirmed = false,
+            )
+        }
+    }
+
+    fun addQuickFood(food: FoodOption, servings: Double = 1.0) {
+        val state = _uiState.value
+        if (state.isLoading || state.isSaving) return
+        val item = food.toParsedMealItem(servings)
+        _uiState.update {
+            it.copy(
+                logType = LogType.MEAL,
+                rawText = "Quick meal",
+                quickMealItems = state.quickMealItems + item,
+                parseResult = null,
+                errorMessage = null,
+                confirmed = false,
+            )
+        }
+    }
+
+    fun searchFoodOptions(query: String) {
+        foodSearchJob?.cancel()
+        val localFallback = FoodCatalog.search(query).take(12)
+        val service = foodSearchService
+        if (service == null || query.isBlank()) {
+            _uiState.update {
+                it.copy(foodSearchResults = localFallback, isFoodSearchLoading = false)
+            }
+            return
+        }
+        _uiState.update { it.copy(foodSearchResults = localFallback, isFoodSearchLoading = true) }
+        foodSearchJob = viewModelScope.launch {
+            try {
+                val remote = service.search(query, 12)
+                _uiState.update {
+                    it.copy(
+                        foodSearchResults = remote.ifEmpty { localFallback },
+                        isFoodSearchLoading = false,
+                    )
+                }
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(foodSearchResults = localFallback, isFoodSearchLoading = false)
+                }
+            }
+        }
+    }
+
+    fun removeQuickFood(index: Int) {
+        val state = _uiState.value
+        if (state.isLoading || state.isSaving) return
+        _uiState.update {
+            it.copy(
+                quickMealItems = state.quickMealItems.filterIndexed { itemIndex, _ -> itemIndex != index },
+                errorMessage = null,
+            )
+        }
+    }
+
     fun onStructuredWorkout() {
         val state = _uiState.value
         if (state.isLoading || state.isSaving) return
+        val now = java.time.ZonedDateTime.now()
         _uiState.update {
             it.copy(
                 logType = LogType.WORKOUT,
@@ -111,7 +219,102 @@ class LogEntryViewModel(
                 ),
                 errorMessage = null,
                 confirmed = false,
+                startTime = now.minusHours(1).format(timeFormatter),
+                endTime = now.format(timeFormatter),
+                pendingActivitySessionId = null,
+                pendingRoutineTemplateId = null,
             )
+        }
+    }
+
+    fun enrichActivity(activity: SavedActivitySession) {
+        if (_uiState.value.isLoading || _uiState.value.isSaving) return
+        val zone = ZoneId.systemDefault()
+        val start = Instant.parse(activity.startedAt).atZone(zone)
+        val end = Instant.parse(activity.endedAt).atZone(zone)
+        _uiState.value = LogEntryUiState(
+            logType = LogType.WORKOUT,
+            date = start.toLocalDate().toString(),
+            rawText = "Details for ${activity.activityType}",
+            parseResult = ParseResult.Workout(
+                sets = listOf(ParsedSet("", null, null, null, Confidence.CONFIDENT)),
+                notes = null,
+            ),
+            startTime = start.format(timeFormatter),
+            endTime = end.format(timeFormatter),
+            pendingActivitySessionId = activity.id,
+        )
+    }
+
+    fun startRoutine(routine: WorkoutRoutine) {
+        if (_uiState.value.isLoading || _uiState.value.isSaving) return
+        val now = java.time.ZonedDateTime.now()
+        val sets = routine.exercises.flatMap { exercise ->
+            exercise.setTargets.map { target ->
+                ParsedSet(
+                    exerciseName = exercise.exerciseName,
+                    weightKg = target.targetWeightKg,
+                    reps = target.repsMax ?: target.repsMin,
+                    rpe = target.rpe,
+                    confidence = Confidence.CONFIDENT,
+                )
+            }
+        }
+        _uiState.value = LogEntryUiState(
+            logType = LogType.WORKOUT,
+            date = now.toLocalDate().toString(),
+            rawText = "Routine: ${routine.name}",
+            parseResult = ParseResult.Workout(
+                sets = sets.ifEmpty {
+                    listOf(ParsedSet("", null, null, null, Confidence.CONFIDENT))
+                },
+                notes = routine.notes?.takeIf(String::isNotBlank)?.let { "From ${routine.name}: $it" }
+                    ?: "From ${routine.name}",
+            ),
+            startTime = now.format(timeFormatter),
+            endTime = now.format(timeFormatter),
+            pendingRoutineTemplateId = routine.id,
+        )
+    }
+
+    fun repeatWorkout(workout: SavedWorkout) {
+        if (_uiState.value.isLoading || _uiState.value.isSaving) return
+        val now = java.time.ZonedDateTime.now()
+        _uiState.value = LogEntryUiState(
+            logType = LogType.WORKOUT,
+            date = now.toLocalDate().toString(),
+            rawText = "Repeat: ${workout.sets.firstOrNull()?.exerciseName ?: "Workout"}",
+            parseResult = ParseResult.Workout(
+                sets = workout.sets.map {
+                    ParsedSet(
+                        exerciseName = it.exerciseName,
+                        weightKg = it.weightKg,
+                        reps = it.reps,
+                        rpe = it.rpe,
+                        confidence = Confidence.CONFIDENT,
+                    )
+                }.ifEmpty {
+                    listOf(ParsedSet("", null, null, null, Confidence.CONFIDENT))
+                },
+                notes = workout.notes,
+            ),
+            startTime = now.format(timeFormatter),
+            endTime = now.format(timeFormatter),
+            pendingRoutineTemplateId = workout.routineTemplateId,
+        )
+    }
+
+    fun onStartTimeChange(value: String) {
+        if (!_uiState.value.isSaving) _uiState.update { it.copy(startTime = value, saveErrorMessage = null) }
+    }
+
+    fun onEndTimeChange(value: String) {
+        if (!_uiState.value.isSaving) _uiState.update { it.copy(endTime = value, saveErrorMessage = null) }
+    }
+
+    fun onActivitySessionSelected(activitySessionId: String?) {
+        if (!_uiState.value.isSaving) {
+            _uiState.update { it.copy(pendingActivitySessionId = activitySessionId, saveErrorMessage = null) }
         }
     }
 
@@ -125,6 +328,9 @@ class LogEntryViewModel(
             rawText = entry.rawText,
             parseResult = parseResult,
             editingId = entry.id,
+            startTime = (entry as? TimelineEntry.Workout)?.value?.startedAt?.toLocalTime().orEmpty(),
+            endTime = (entry as? TimelineEntry.Workout)?.value?.endedAt?.toLocalTime().orEmpty(),
+            pendingRoutineTemplateId = (entry as? TimelineEntry.Workout)?.value?.routineTemplateId,
         )
     }
 
@@ -141,6 +347,14 @@ class LogEntryViewModel(
     fun addWorkoutSet() = updateResult { result ->
         (result as? ParseResult.Workout)?.copy(
             sets = result.sets + ParsedSet("", null, null, null, Confidence.UNCERTAIN),
+        )
+    }
+
+    fun addWorkoutSetAfter(index: Int, set: ParsedSet) = updateResult { result ->
+        (result as? ParseResult.Workout)?.copy(
+            sets = result.sets.toMutableList().apply {
+                add(index + 1, set.copy(confidence = Confidence.CONFIDENT))
+            },
         )
     }
 
@@ -205,12 +419,20 @@ class LogEntryViewModel(
                 rawText = currentState.rawText,
                 result = parseResult,
             )
+            val timedWorkout = (parseResult as? ParseResult.Workout)?.let { workout ->
+                currentState.toEnrichedInput(workout)
+            }
             val result = currentState.editingId?.let { id ->
                 when (val updateResult = updateLog(
                     UpdateLogInput(id, currentState.logType, currentState.date, currentState.rawText, parseResult),
                 )) {
                     is GymResult.Success -> SaveParsedLogResult.Success(id)
                     is GymResult.Failure -> SaveParsedLogResult.Failure(updateResult.message)
+                }
+            } ?: timedWorkout?.let { input ->
+                when (val saved = saveEnrichedWorkout(input)) {
+                    is GymResult.Success -> SaveParsedLogResult.Success(saved.value)
+                    is GymResult.Failure -> SaveParsedLogResult.Failure(saved.message)
                 }
             } ?: parsedLogRepository.save(request)
             when (result) {
@@ -222,6 +444,10 @@ class LogEntryViewModel(
                         date = initialDate,
                         confirmed = true,
                         editingId = null,
+                        startTime = "",
+                        endTime = "",
+                        pendingActivitySessionId = null,
+                        pendingRoutineTemplateId = null,
                     )
                 }
 
@@ -232,14 +458,86 @@ class LogEntryViewModel(
         }
     }
 
+    fun finishWorkoutNow() {
+        if (_uiState.value.isSaving) return
+        val state = _uiState.value
+        val now = ZonedDateTime.now()
+        val finishTime = runCatching {
+            val start = LocalTime.parse(state.startTime, timeFormatter)
+            val candidate = now.toLocalTime().withSecond(0).withNano(0)
+            if (candidate.isAfter(start)) candidate else start.plusMinutes(1)
+        }.getOrElse {
+            now.toLocalTime().withSecond(0).withNano(0)
+        }
+        _uiState.update {
+            it.copy(
+                date = now.toLocalDate().toString(),
+                endTime = finishTime.format(timeFormatter),
+                saveErrorMessage = null,
+            )
+        }
+        onConfirmResult()
+    }
+
+
     private fun validate(result: ParseResult): String? = when (result) {
-        is ParseResult.Workout -> if (result.sets.any { it.exerciseName.isBlank() }) {
-            "Every set needs an exercise name"
-        } else null
+        is ParseResult.Workout -> when {
+            result.sets.any { it.exerciseName.isBlank() } -> "Every set needs an exercise name"
+            (_uiState.value.startTime.isNotBlank() || _uiState.value.endTime.isNotBlank()) &&
+                _uiState.value.toTimeRange() == null -> "Enter valid start and end times"
+            else -> null
+        }
         is ParseResult.Meal -> if (result.items.any {
                 it.foodName.isBlank() || it.quantityDescription.isBlank()
             }) {
             "Every meal item needs a food and quantity"
         } else null
     }
+
+    private fun LogEntryUiState.toEnrichedInput(result: ParseResult.Workout): EnrichedWorkoutInput? {
+        val range = toTimeRange() ?: return null
+        return EnrichedWorkoutInput(
+            date = date,
+            rawText = rawText,
+            result = result,
+            startedAt = range.first.toString(),
+            endedAt = range.second.toString(),
+            activitySessionId = pendingActivitySessionId,
+            routineTemplateId = pendingRoutineTemplateId,
+        )
+    }
+
+    private fun LogEntryUiState.toTimeRange(): Pair<Instant, Instant>? {
+        return runCatching {
+            val localDate = LocalDate.parse(date)
+            val zone = ZoneId.systemDefault()
+            val start = localDate.atTime(LocalTime.parse(startTime, timeFormatter)).atZone(zone).toInstant()
+            val end = localDate.atTime(LocalTime.parse(endTime, timeFormatter)).atZone(zone).toInstant()
+            if (!end.isAfter(start)) return null
+            start to end
+        }.getOrNull()
+    }
+
+    private fun String.toLocalTime(): String? = runCatching {
+        Instant.parse(this).atZone(ZoneId.systemDefault()).format(timeFormatter)
+    }.getOrNull()
+
+    private companion object {
+        val timeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    }
 }
+
+private fun FoodOption.toParsedMealItem(servings: Double): ParsedMealItem {
+    val safeServings = servings.takeIf { it > 0.0 } ?: 1.0
+    return ParsedMealItem(
+        foodName = name,
+        quantityDescription = if (safeServings == 1.0) defaultUnit else "${safeServings.clean()} x $defaultUnit",
+        caloriesKcal = caloriesKcal * safeServings,
+        proteinG = proteinG * safeServings,
+        carbsG = carbsG * safeServings,
+        fatG = fatG * safeServings,
+        confidence = Confidence.CONFIDENT,
+    )
+}
+
+private fun Double.clean(): String = if (this % 1.0 == 0.0) toInt().toString() else toString()

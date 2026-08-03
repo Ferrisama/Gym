@@ -7,9 +7,15 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import com.asmitghosh.gym.data.GymResult
+import com.asmitghosh.gym.data.EnrichedWorkoutInput
+import com.asmitghosh.gym.data.FoodCatalog
+import com.asmitghosh.gym.data.SavedActivitySession
 import com.asmitghosh.gym.data.SavedWorkout
 import com.asmitghosh.gym.data.SavedSet
 import com.asmitghosh.gym.data.TimelineEntry
+import com.asmitghosh.gym.data.RoutineExercise
+import com.asmitghosh.gym.data.RoutineSetTarget
+import com.asmitghosh.gym.data.WorkoutRoutine
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -145,6 +151,30 @@ class LogEntryViewModelTest {
     }
 
     @Test
+    fun `quick food drafts multiple scaled meal items before review`() = runTest {
+        val viewModel = createViewModel { ParseLogResult.Failure("unused") }
+        val whey = FoodCatalog.foods.first { it.key == "whey_protein" }
+        val banana = FoodCatalog.foods.first { it.key == "banana" }
+
+        viewModel.addQuickFood(whey, servings = 2.0)
+        viewModel.addQuickFood(banana, servings = 1.0)
+
+        assertEquals(LogType.MEAL, viewModel.uiState.value.logType)
+        assertNull(viewModel.uiState.value.parseResult)
+        assertEquals(2, viewModel.uiState.value.quickMealItems.size)
+
+        viewModel.reviewQuickMeal()
+
+        val meal = viewModel.uiState.value.parseResult as ParseResult.Meal
+        assertEquals("Whey protein", meal.items.first().foodName)
+        assertEquals("2 x 1 scoop", meal.items.first().quantityDescription)
+        assertEquals(240.0, meal.items.first().caloriesKcal!!, 0.01)
+        assertEquals(48.0, meal.items.first().proteinG!!, 0.01)
+        assertEquals("Banana", meal.items.last().foodName)
+        assertEquals(Confidence.CONFIDENT, meal.items.first().confidence)
+    }
+
+    @Test
     fun `editing a saved entry updates instead of inserting`() = runTest {
         var updateCalls = 0
         var saveCalls = 0
@@ -192,6 +222,168 @@ class LogEntryViewModelTest {
         assertEquals(1, workout.sets.size)
         assertEquals("Structured workout", viewModel.uiState.value.rawText)
         assertEquals(0, parseCalls)
+    }
+
+    @Test
+    fun `health strength session saves workout details with exact activity link`() = runTest {
+        var captured: EnrichedWorkoutInput? = null
+        val viewModel = LogEntryViewModel(
+            parseLogService = ParseLogService { ParseLogResult.Failure("unused") },
+            parsedLogRepository = ParsedLogRepository { SaveParsedLogResult.Failure("unused") },
+            saveEnrichedWorkout = {
+                captured = it
+                GymResult.Success("workout-id")
+            },
+            initialDate = "2026-07-26",
+        )
+        val activity = SavedActivitySession(
+            id = "activity-id",
+            reconciliationKey = "key",
+            activityType = "Strength training",
+            category = "strength",
+            startedAt = "2026-07-26T06:00:00Z",
+            endedAt = "2026-07-26T07:00:00Z",
+            durationMinutes = 60,
+            sourceKind = "health_connect",
+            createdAt = "2026-07-26T07:00:00Z",
+        )
+
+        viewModel.enrichActivity(activity)
+        viewModel.updateWorkoutSet(
+            0,
+            ParsedSet("Squat", 80.0, 5, 8.0, Confidence.CONFIDENT),
+        )
+        viewModel.onConfirmResult()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("activity-id", captured?.activitySessionId)
+        assertEquals("Squat", captured?.result?.sets?.single()?.exerciseName)
+        assertEquals("2026-07-26T06:00:00Z", captured?.startedAt)
+        assertEquals("2026-07-26T07:00:00Z", captured?.endedAt)
+        assertTrue(viewModel.uiState.value.confirmed)
+    }
+
+    @Test
+    fun `starting a routine creates editable workout sets and saves routine identity`() = runTest {
+        var captured: EnrichedWorkoutInput? = null
+        val viewModel = LogEntryViewModel(
+            parseLogService = ParseLogService { ParseLogResult.Failure("unused") },
+            parsedLogRepository = ParsedLogRepository { SaveParsedLogResult.Failure("unused") },
+            saveEnrichedWorkout = {
+                captured = it
+                GymResult.Success("workout-id")
+            },
+            initialDate = "2026-07-26",
+        )
+        val routine = WorkoutRoutine(
+            id = "routine-id",
+            name = "Push day",
+            notes = "Top set first",
+            isActive = true,
+            createdAt = "2026-07-26T10:00:00Z",
+            exercises = listOf(
+                RoutineExercise(
+                    id = "exercise-id",
+                    exerciseKey = "bench_press",
+                    exerciseName = "Bench press",
+                    setTargets = listOf(
+                        RoutineSetTarget(
+                            id = "set-1",
+                            targetWeightKg = 80.0,
+                            repsMin = 6,
+                            repsMax = 8,
+                            rpe = 8.0,
+                            restSeconds = 150,
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        viewModel.startRoutine(routine)
+
+        val workout = viewModel.uiState.value.parseResult as ParseResult.Workout
+        assertEquals("Routine: Push day", viewModel.uiState.value.rawText)
+        assertEquals("Bench press", workout.sets.single().exerciseName)
+        assertEquals(80.0, workout.sets.single().weightKg)
+        assertEquals(8, workout.sets.single().reps)
+
+        viewModel.finishWorkoutNow()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("routine-id", captured?.routineTemplateId)
+        assertEquals("Bench press", captured?.result?.sets?.single()?.exerciseName)
+        assertTrue(viewModel.uiState.value.confirmed)
+    }
+
+    @Test
+    fun `repeating a saved workout opens active sets with routine identity`() = runTest {
+        var captured: EnrichedWorkoutInput? = null
+        val viewModel = LogEntryViewModel(
+            parseLogService = ParseLogService { ParseLogResult.Failure("unused") },
+            parsedLogRepository = ParsedLogRepository { SaveParsedLogResult.Failure("unused") },
+            saveEnrichedWorkout = {
+                captured = it
+                GymResult.Success("repeated-id")
+            },
+            initialDate = "2026-07-26",
+        )
+        val workout = SavedWorkout(
+            id = "workout-id",
+            performedOn = "2026-07-25",
+            rawText = "Routine: Push day",
+            notes = "Good session",
+            createdAt = "2026-07-25T18:00:00Z",
+            sets = listOf(SavedSet("Bench press", 82.5, 7, 8.0, Confidence.CONFIDENT)),
+            routineTemplateId = "routine-id",
+        )
+
+        viewModel.repeatWorkout(workout)
+
+        val active = viewModel.uiState.value.parseResult as ParseResult.Workout
+        assertEquals("Bench press", active.sets.single().exerciseName)
+        assertEquals(82.5, active.sets.single().weightKg)
+
+        viewModel.finishWorkoutNow()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("routine-id", captured?.routineTemplateId)
+        assertEquals("Bench press", captured?.result?.sets?.single()?.exerciseName)
+    }
+
+    @Test
+    fun `active workout save includes selected health session identity`() = runTest {
+        var captured: EnrichedWorkoutInput? = null
+        val viewModel = LogEntryViewModel(
+            parseLogService = ParseLogService { ParseLogResult.Failure("unused") },
+            parsedLogRepository = ParsedLogRepository { SaveParsedLogResult.Failure("unused") },
+            saveEnrichedWorkout = {
+                captured = it
+                GymResult.Success("workout-id")
+            },
+            initialDate = "2026-07-26",
+        )
+        val routine = WorkoutRoutine(
+            id = "routine-id",
+            name = "Pull day",
+            isActive = true,
+            createdAt = "2026-07-26T10:00:00Z",
+            exercises = listOf(
+                RoutineExercise(
+                    id = "exercise-id",
+                    exerciseName = "Lat pulldown",
+                    setTargets = listOf(RoutineSetTarget(id = "set-id", repsMin = 8, repsMax = 10)),
+                ),
+            ),
+        )
+
+        viewModel.startRoutine(routine)
+        viewModel.onActivitySessionSelected("activity-id")
+        viewModel.finishWorkoutNow()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("activity-id", captured?.activitySessionId)
+        assertEquals("routine-id", captured?.routineTemplateId)
     }
 
     private fun createViewModel(

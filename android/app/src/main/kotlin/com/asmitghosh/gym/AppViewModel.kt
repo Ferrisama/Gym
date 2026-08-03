@@ -2,12 +2,16 @@ package com.asmitghosh.gym
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.asmitghosh.gym.coach.CoachRequestBuilder
+import com.asmitghosh.gym.coach.CoachService
+import com.asmitghosh.gym.coach.CoachSummary
 import com.asmitghosh.gym.data.BiomarkerInput
 import com.asmitghosh.gym.data.GymRepository
 import com.asmitghosh.gym.data.GymResult
 import com.asmitghosh.gym.data.GymSnapshot
 import com.asmitghosh.gym.data.ProfileInput
 import com.asmitghosh.gym.data.ProgramInput
+import com.asmitghosh.gym.data.WorkoutRoutineInput
 import com.asmitghosh.gym.parselog.LogType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,11 +23,17 @@ data class AppUiState(
     val snapshot: GymSnapshot = GymSnapshot(),
     val isLoading: Boolean = false,
     val isMutating: Boolean = false,
+    val isCoachLoading: Boolean = false,
     val errorMessage: String? = null,
+    val coachErrorMessage: String? = null,
     val successMessage: String? = null,
+    val coachSummary: CoachSummary? = null,
 )
 
-class AppViewModel(private val repository: GymRepository) : ViewModel() {
+class AppViewModel(
+    private val repository: GymRepository,
+    private val coachService: CoachService? = null,
+) : ViewModel() {
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
@@ -45,6 +55,13 @@ class AppViewModel(private val repository: GymRepository) : ViewModel() {
         repository.saveProgram(input)
     }
 
+    fun saveRoutine(input: WorkoutRoutineInput) = mutate("Routine saved") {
+        when (val result = repository.saveRoutine(input)) {
+            is GymResult.Success -> GymResult.Success(Unit)
+            is GymResult.Failure -> result
+        }
+    }
+
     fun saveBiomarker(input: BiomarkerInput) = mutate("Biomarker saved") {
         repository.saveBiomarker(input)
     }
@@ -57,8 +74,37 @@ class AppViewModel(private val repository: GymRepository) : ViewModel() {
         repository.saveGymEquipment(equipmentKeys)
     }
 
+    fun unlinkWorkoutActivity(workoutId: String) = mutate("Sensor session unlinked") {
+        repository.unlinkWorkoutActivity(workoutId)
+    }
+
+    fun refreshCoach() {
+        val service = coachService ?: run {
+            _uiState.update { it.copy(coachErrorMessage = "AI coach is not configured") }
+            return
+        }
+        if (_uiState.value.isCoachLoading) return
+        val request = CoachRequestBuilder.build(_uiState.value.snapshot, java.time.LocalDate.now())
+        _uiState.update { it.copy(isCoachLoading = true, coachErrorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val summary = service.summarize(request)
+                _uiState.update {
+                    it.copy(isCoachLoading = false, coachSummary = summary, coachErrorMessage = null)
+                }
+            } catch (exception: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isCoachLoading = false,
+                        coachErrorMessage = exception.message ?: "AI coach failed",
+                    )
+                }
+            }
+        }
+    }
+
     fun clearMessage() {
-        _uiState.update { it.copy(successMessage = null, errorMessage = null) }
+        _uiState.update { it.copy(successMessage = null, errorMessage = null, coachErrorMessage = null) }
     }
 
     private fun mutate(successMessage: String, request: suspend () -> GymResult<Unit>) {

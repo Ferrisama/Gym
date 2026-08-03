@@ -38,26 +38,32 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import com.asmitghosh.gym.health.sourceDisplayName
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.asmitghosh.gym.AppViewModel
+import com.asmitghosh.gym.data.SavedActivitySession
 import com.asmitghosh.gym.data.TimelineEntry
+import com.asmitghosh.gym.ui.ScreenHeader
+import com.asmitghosh.gym.ui.SectionLabel
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 private enum class CalendarMetric(val label: String) {
-    CALORIES("Calories"),
-    TRAINING_TIME("Training time"),
+    CALORIES_BURNED("Calories burnt"),
+    CALORIES_CONSUMED("Calories consumed"),
 }
 
 @Composable
 fun TimelineScreen(
     viewModel: AppViewModel,
+    onOpenWorkout: (TimelineEntry.Workout) -> Unit,
     onEdit: (TimelineEntry) -> Unit,
+    onEnrich: (SavedActivitySession) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -65,28 +71,25 @@ fun TimelineScreen(
     var pendingDelete by remember { mutableStateOf<TimelineEntry?>(null) }
     var displayedMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
-    var calendarMetric by remember { mutableStateOf(CalendarMetric.CALORIES) }
+    var calendarMetric by remember { mutableStateOf(CalendarMetric.CALORIES_BURNED) }
 
-    val activityEntries = entries.filterIsInstance<TimelineEntry.HealthActivity>()
+    val activityEntries = state.snapshot.activitySessions.map(TimelineEntry::HealthActivity)
     val visibleEntries = selectedDate?.let { selected ->
         entries.filter { it.date == selected.toString() }
     } ?: entries
     val dayGroups = visibleEntries.groupBy { it.date }.toSortedMap(reverseOrder())
 
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column {
-                Text("History", style = MaterialTheme.typography.headlineSmall)
-                Text("Daily activity and logs", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = viewModel::refresh, enabled = !state.isLoading) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh")
-            }
-        }
+        ScreenHeader(
+            title = "History",
+            subtitle = "Daily activity and logs",
+            modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp),
+            trailing = {
+                IconButton(onClick = viewModel::refresh, enabled = !state.isLoading) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                }
+            },
+        )
 
         state.errorMessage?.let {
             Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 8.dp))
@@ -101,7 +104,7 @@ fun TimelineScreen(
                     ActivityCalendar(
                         month = displayedMonth,
                         metric = calendarMetric,
-                        activities = activityEntries,
+                        entries = entries,
                         workoutDates = entries.filterIsInstance<TimelineEntry.Workout>()
                             .map { LocalDate.parse(it.date) }.toSet(),
                         selectedDate = selectedDate,
@@ -118,9 +121,9 @@ fun TimelineScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
+                        SectionLabel(
                             selectedDate?.format(DateTimeFormatter.ofPattern("d MMMM yyyy")) ?: "Recent days",
-                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.weight(1f),
                         )
                         if (selectedDate != null) {
                             TextButton(onClick = { selectedDate = null }) { Text("Show all") }
@@ -142,8 +145,11 @@ fun TimelineScreen(
                             date = LocalDate.parse(date),
                             entries = dayEntries,
                             enabled = !state.isMutating,
+                            onOpenWorkout = onOpenWorkout,
                             onEdit = onEdit,
                             onDelete = { pendingDelete = it },
+                            onEnrich = onEnrich,
+                            onUnlink = viewModel::unlinkWorkoutActivity,
                         )
                     }
                 }
@@ -172,7 +178,7 @@ fun TimelineScreen(
 private fun ActivityCalendar(
     month: YearMonth,
     metric: CalendarMetric,
-    activities: List<TimelineEntry.HealthActivity>,
+    entries: List<TimelineEntry>,
     workoutDates: Set<LocalDate>,
     selectedDate: LocalDate?,
     onPreviousMonth: () -> Unit,
@@ -180,10 +186,10 @@ private fun ActivityCalendar(
     onMetricChange: (CalendarMetric) -> Unit,
     onDateSelected: (LocalDate) -> Unit,
 ) {
-    val values = activities.groupBy { LocalDate.parse(it.date) }.mapValues { (_, entries) ->
+    val values = entries.groupBy { LocalDate.parse(it.date) }.mapValues { (_, dayEntries) ->
         when (metric) {
-            CalendarMetric.CALORIES -> entries.sumOf { it.value.caloriesKcal ?: 0.0 }
-            CalendarMetric.TRAINING_TIME -> entries.sumOf { it.value.durationMinutes }.toDouble()
+            CalendarMetric.CALORIES_BURNED -> dayEntries.sumOf(TimelineEntry::burnedCalories)
+            CalendarMetric.CALORIES_CONSUMED -> dayEntries.sumOf(TimelineEntry::consumedCalories)
         }
     }
     val monthValues = values.filterKeys { YearMonth.from(it) == month }
@@ -250,8 +256,8 @@ private fun ActivityCalendar(
             val dayValue = values[date] ?: 0.0
             Text(
                 when (metric) {
-                    CalendarMetric.CALORIES -> "${dayValue.roundToInt()} activity kcal"
-                    CalendarMetric.TRAINING_TIME -> "${dayValue.roundToInt()} training min"
+                    CalendarMetric.CALORIES_BURNED -> "${dayValue.roundToInt()} kcal burnt"
+                    CalendarMetric.CALORIES_CONSUMED -> "${dayValue.roundToInt()} kcal consumed"
                 },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -303,18 +309,34 @@ private fun DaySection(
     date: LocalDate,
     entries: List<TimelineEntry>,
     enabled: Boolean,
+    onOpenWorkout: (TimelineEntry.Workout) -> Unit,
     onEdit: (TimelineEntry) -> Unit,
     onDelete: (TimelineEntry) -> Unit,
+    onEnrich: (SavedActivitySession) -> Unit,
+    onUnlink: (String) -> Unit,
 ) {
-    val activities = entries.filterIsInstance<TimelineEntry.HealthActivity>()
-    val calories = activities.sumOf { it.value.caloriesKcal ?: 0.0 }.roundToInt()
-    val minutes = activities.sumOf { it.value.durationMinutes }
+    val activities = entries.mapNotNull { entry ->
+        when (entry) {
+            is TimelineEntry.HealthActivity -> entry.value
+            is TimelineEntry.Workout -> entry.activity
+            is TimelineEntry.Meal -> null
+        }
+    }
+    val calories = activities.sumOf { it.caloriesKcal ?: 0.0 }.roundToInt()
+    val consumed = entries.sumOf(TimelineEntry::consumedCalories).roundToInt()
+    val minutes = activities.sumOf { it.durationMinutes }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column {
             Text(date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")), fontWeight = FontWeight.SemiBold)
             if (activities.isNotEmpty()) {
                 Text(
-                    "$calories activity kcal | $minutes training min | ${activities.size} activities",
+                    "$calories kcal burnt | $consumed kcal consumed | $minutes training min",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (consumed > 0) {
+                Text(
+                    "$consumed kcal consumed",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -324,22 +346,45 @@ private fun DaySection(
             TimelineItem(
                 entry = entry,
                 enabled = enabled,
+                onOpen = { if (entry is TimelineEntry.Workout) onOpenWorkout(entry) },
                 onEdit = { onEdit(entry) },
                 onDelete = { onDelete(entry) },
+                onEnrich = { onEnrich(it) },
+                onUnlink = { onUnlink(entry.id) },
             )
         }
     }
+}
+
+private fun TimelineEntry.burnedCalories(): Double = when (this) {
+    is TimelineEntry.HealthActivity -> value.caloriesKcal ?: 0.0
+    is TimelineEntry.Workout -> activity?.caloriesKcal ?: 0.0
+    is TimelineEntry.Meal -> 0.0
+}
+
+private fun TimelineEntry.consumedCalories(): Double = when (this) {
+    is TimelineEntry.Meal -> value.items.sumOf { it.caloriesKcal ?: 0.0 }
+    is TimelineEntry.HealthActivity,
+    is TimelineEntry.Workout,
+    -> 0.0
 }
 
 @Composable
 private fun TimelineItem(
     entry: TimelineEntry,
     enabled: Boolean,
+    onOpen: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onEnrich: (SavedActivitySession) -> Unit,
+    onUnlink: () -> Unit,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (entry is TimelineEntry.Workout) Modifier.clickable(onClick = onOpen) else Modifier,
+            ),
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = MaterialTheme.shapes.small,
     ) {
@@ -358,9 +403,14 @@ private fun TimelineItem(
                     }
                 }
             }
-            if (entry is TimelineEntry.HealthActivity) {
-                val sources = entry.value.sourcePackages.ifEmpty {
-                    listOfNotNull(entry.value.primarySource)
+            val activity = when (entry) {
+                is TimelineEntry.HealthActivity -> entry.value
+                is TimelineEntry.Workout -> entry.activity
+                is TimelineEntry.Meal -> null
+            }
+            activity?.let {
+                val sources = it.sourcePackages.ifEmpty {
+                    listOfNotNull(it.primarySource)
                 }.map(String::sourceDisplayName)
                 Text(
                     sources.ifEmpty { listOf("Health Connect") }.joinToString(" + "),
@@ -368,14 +418,16 @@ private fun TimelineItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (entry is TimelineEntry.HealthActivity && entry.value.category == "strength") {
+                TextButton(
+                    onClick = { onEnrich(entry.value) },
+                    enabled = enabled,
+                ) { Text("Add workout details") }
+            }
+            if (entry is TimelineEntry.Workout && entry.activity != null) {
+                TextButton(onClick = onUnlink, enabled = enabled) { Text("Unlink sensor session") }
+            }
             if (entry.rawText.isNotBlank()) Text(entry.rawText, style = MaterialTheme.typography.bodySmall)
         }
     }
-}
-
-private fun String.sourceDisplayName(): String = when (this) {
-    "com.nothing.smartcenter" -> "Nothing X"
-    "com.google.android.apps.fitness" -> "Fit"
-    "com.google.android.gms" -> "Google Play services"
-    else -> substringAfterLast('.').replaceFirstChar(Char::uppercase)
 }

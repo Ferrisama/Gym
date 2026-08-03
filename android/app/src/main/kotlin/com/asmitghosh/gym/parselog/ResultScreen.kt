@@ -87,6 +87,42 @@ fun ResultScreen(
             when (parseResult) {
                 is ParseResult.Workout -> {
                     item {
+                        if (state.pendingActivitySessionId != null) {
+                            Text(
+                                "Adding details to a Health Connect strength session",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        if (state.pendingRoutineTemplateId != null) {
+                            Text(
+                                "Started from a saved routine",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = state.startTime,
+                                onValueChange = viewModel::onStartTimeChange,
+                                enabled = !state.isSaving,
+                                modifier = Modifier.weight(1f),
+                                label = { Text("Start") },
+                                placeholder = { Text("HH:mm") },
+                                singleLine = true,
+                            )
+                            OutlinedTextField(
+                                value = state.endTime,
+                                onValueChange = viewModel::onEndTimeChange,
+                                enabled = !state.isSaving,
+                                modifier = Modifier.weight(1f),
+                                label = { Text("End") },
+                                placeholder = { Text("HH:mm") },
+                                singleLine = true,
+                            )
+                        }
+                    }
+                    item {
                         OutlinedTextField(
                             value = parseResult.notes.orEmpty(),
                             onValueChange = viewModel::updateWorkoutNotes,

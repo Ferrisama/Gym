@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -201,7 +202,7 @@ private fun DiagnosticBand(label: String, value: String) {
     }
 }
 
-private fun Double.oneDecimal(): String = String.format("%.1f", this)
+private fun Double.oneDecimal(): String = String.format(Locale.US, "%.1f", this)
 
 private fun String.displayName(): String = when (this) {
     "com.nothing.smartcenter" -> "Nothing X"
