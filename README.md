@@ -3,7 +3,8 @@
 Gym is a personal Android fitness and nutrition journal built with Kotlin, Jetpack
 Compose, Health Connect, and Supabase. It combines detailed user-entered workouts with
 activity recorded by fitness apps and wearables while retaining the source of every
-measurement.
+measurement. The app is currently optimized for personal testing, Indian food logging,
+structured strength training, and AI-assisted review.
 
 ## Current Features
 
@@ -13,14 +14,22 @@ measurement.
   other providers.
 - Canonical activity reconciliation that prevents defensible cross-provider overlaps
   from being counted twice.
-- Monthly activity calendar with Calories and Training time modes.
+- Monthly history calendar with calories burnt and calories consumed modes.
 - Day-grouped history containing workouts, Health Connect activity, and meals.
 - Structured strength-workout entry with exercise search, set duplication, weight,
   repetitions, and RPE.
+- Workout routines/plans with exercise targets, set targets, rest targets, and active
+  workout logging.
+- Detailed workout session view with linked Health Connect sensor summaries.
 - Curated exercise catalogue filtered by the equipment available in the user's gym.
+- Quick meal builder with Indian staples and Supabase-backed food search.
+- USDA FoodData Central fallback search through a server-side Edge Function.
 - Optional natural-language workout and meal parsing through a Supabase Edge Function.
+- AI coach summaries for weekly/monthly training and nutrition patterns.
 - Editable structured results before saving.
-- Profile, workout-program, body-composition, and biomarker records.
+- Guided profile fields with ethnicity/phenotype context, calculated BMI/body-fat
+  estimates, workout-program, body-composition, and biomarker records.
+- Android backup/data extraction disabled for safer sideload testing.
 
 ## Architecture
 
@@ -34,8 +43,10 @@ Android app (Kotlin + Compose)
 Supabase
   |-- PostgreSQL schema and RLS policies
   |-- Canonical activity sessions
-  |-- Workouts, sets, meals, programs, and profile data
-  `-- Natural-language parsing function
+  |-- Workouts, routines, sets, meals, food catalogue, programs, and profile data
+  |-- Natural-language parsing function
+  |-- AI coach summary function
+  `-- Food search function
 ```
 
 Raw Health Connect provider records are retained separately from canonical activity
@@ -50,6 +61,22 @@ supabase/                 Supabase configuration, migrations, and Edge Functions
 docs/superpowers/         Product specifications and implementation plans
 ```
 
+## Supabase Edge Functions
+
+- `parse-log` parses natural-language workout and meal logs with Anthropic.
+- `coach-summary` summarizes aggregate weekly/monthly training and nutrition data.
+- `food-search` searches the Supabase Indian food catalogue first and USDA FoodData
+  Central second when `FDC_API_KEY` is configured.
+
+Server-side secrets:
+
+```bash
+supabase secrets set ANTHROPIC_API_KEY=your_anthropic_key
+supabase secrets set FDC_API_KEY=your_usda_fdc_key
+```
+
+Do not put these keys in Android config or commit them to git.
+
 ## Requirements
 
 - JDK 17
@@ -57,7 +84,9 @@ docs/superpowers/         Product specifications and implementation plans
 - Android device or emulator running API 26 or newer
 - Health Connect on the test device for health-data features
 - A Supabase project
-- Supabase CLI for applying database migrations
+- Supabase CLI for applying database migrations and deploying Edge Functions
+- Anthropic API key for AI parsing/coaching
+- USDA FoodData Central API key for USDA fallback food search
 
 ## Local Configuration
 
@@ -93,10 +122,19 @@ supabase db push
 
 The migrations create the schema, row-level security policies, application RPCs,
 Health Connect history storage, canonical activity sessions, gym-equipment selection,
-and normalized exercise keys.
+normalized exercise keys, workout routines, enriched workout sessions, and the food
+catalogue table.
 
-Configure the parsing Edge Function separately if natural-language logging is needed.
-Structured workout entry and Health Connect history do not depend on AI parsing.
+Deploy Edge Functions after setting the required secrets:
+
+```bash
+supabase functions deploy parse-log
+supabase functions deploy coach-summary
+supabase functions deploy food-search
+```
+
+Structured workout entry, quick meal fallback foods, and Health Connect history do not
+depend on AI or USDA being available.
 
 ## Build And Test
 
@@ -105,6 +143,15 @@ cd android
 ./gradlew testDebugUnitTest
 ./gradlew lintDebug
 ./gradlew assembleDebug
+```
+
+Supabase function tests:
+
+```bash
+deno test supabase/functions/food-search/handler.test.ts \
+  supabase/functions/coach-summary/handler.test.ts \
+  supabase/functions/parse-log/handler.test.ts \
+  supabase/functions/parse-log/claude.test.ts
 ```
 
 Install on a connected Android device with USB debugging enabled:
@@ -116,6 +163,15 @@ Install on a connected Android device with USB debugging enabled:
 After installation, grant the requested Health Connect read permissions from the app's
 Health data screen.
 
+For manual tester distribution, share the generated APK from:
+
+```text
+android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+The debug APK is for sideload testing only. Testers need an account in the connected
+Supabase project and must sign in with email/password inside the app.
+
 ## Data Principles
 
 - Sensor measurements, user-entered facts, and estimated values remain distinguishable.
@@ -124,14 +180,18 @@ Health data screen.
 - Generic Health Connect strength sessions never imply exercises, sets, or repetitions
   that the user did not enter.
 - Calendar and dashboard totals use canonical sessions rather than raw provider rows.
+- External food/AI APIs are called only from Supabase Edge Functions, never directly
+  from the APK.
 
 ## Next Development Block
 
-- Add workout start/end times.
-- Match detailed workouts with overlapping Health Connect strength sessions.
-- Display combined sensor metrics and user-entered sets as one enriched session.
+- Add explicit daily targets: calories, protein, training days, steps, and rest rules.
+- Add notifications when calorie budgets are exceeded or daily targets are missed.
+- Import a fuller licensed Indian Nutrient Databank dataset into `food_catalog`.
+- Add barcode/product lookup for packaged foods.
+- Add cached food details using USDA `GET /food/{fdcId}` and batch hydration using
+  `POST /foods`.
 - Add incremental foreground and background Health Connect synchronization.
-- Add a complete session-detail screen.
 
 ## Status
 
